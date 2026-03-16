@@ -32,7 +32,7 @@ def fit_temperature(model, val_loader, device, max_iter=50, lr=0.01):
 
     def closure():
         optimizer.zero_grad()
-        scaled_logits = temp_model(model)
+        scaled_logits = temp_model(logits)
         loss = F.cross_entropy(scaled_logits, labels)
         loss.backward()
         return loss

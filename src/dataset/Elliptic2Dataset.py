@@ -18,7 +18,7 @@ class Elliptic2Dataset(Dataset):
         self.test_ratio = test_ratio
 
         all_data = self.get_all_data()
-        self.data_list = self._stratified_split(all_data)
+        self.data_list = self.stratified_split(all_data)
 
 
     def get_all_data(self):
@@ -225,7 +225,7 @@ class Elliptic2Dataset(Dataset):
 
         return data_list
 
-    def _stratified_split(self, data_list):
+    def stratified_split(self, data_list):
 
         labels = np.array([d.y.item() for d in data_list])
         indices = np.arange(len(data_list))
