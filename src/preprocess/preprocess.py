@@ -41,80 +41,150 @@ def atomic_write_json(data, filepath):
             os.remove(tmp_path)
         raise
 
-def k_hop_expand(raw_dir, col_config, node_to_subgraphs, node_id_set, k_hop):
 
-    source = col_config["background_edges"]["source"]
-    target = col_config["background_edges"]["target"]
-    txId = col_config["background_edges"]["txId"]
+def k_hop_expand(raw_dir, col_config, node_to_subgraphs, node_id_set, k_hop, processed_dir, chunk_size=500_000):
 
-    all_expansion_nodes = []
-    all_expansion_edges = []
+    source_col = col_config["background_edges"]["source"]
+    target_col = col_config["background_edges"]["target"]
+    txid_col = col_config["background_edges"]["txId"]
+
+    bg_path = f"{raw_dir}/background_edges.csv"
+
+    tmp_dir = os.path.join(processed_dir, "_khop_tmp")
+    os.makedirs(tmp_dir, exist_ok=True)
+
+    node_to_subgraph = defaultdict(set)
+    for nid, sgs in node_to_subgraphs.items():
+        node_to_subgraph[nid] = set(sgs)
 
     current_node_set = set(node_id_set)
-    node_to_subgraph = defaultdict(set)
 
-    for nid, sg_id in node_to_subgraphs.items():
-        node_to_subgraph[nid] = set(sg_id)
+    all_expansion_node_files = []
+    all_expansion_edge_files = []
 
-    for hop in range(1, k_hop+1):
-        current_node_list = list(current_node_set)
-        bg_edges_lazy = pl.scan_csv(f"{raw_dir}/background_edges.csv")
+    for hop in range(1, k_hop + 1):
+        print(f"\n  --- Hop {hop} ---")
+        print(f"  Current node set size: {len(current_node_set):,}")
 
-        neighbor_edges = (
-            bg_edges_lazy
-            .filter(
-                pl.col(source).is_in(current_node_list) |
-                pl.col(target).is_in(current_node_list)
-            ).select([source, target, txId])
-            .collect(engine="streaming")
-        )
+        current_node_frozen = frozenset(current_node_set)
 
-        BATCH_SIZE = 100_000
+        hop_tmp_nodes = []
+        hop_tmp_edges = []
+
         new_nodes_this_hop = set()
-        hop_edges = []
-        hop_nodes = []
-
         pending_updates = defaultdict(set)
 
-        for batch_start in range(0, len(neighbor_edges), BATCH_SIZE):
-            batch = neighbor_edges.slice(batch_start, BATCH_SIZE)
+        chunk_hop_nodes = []
+        chunk_hop_edges = []
+        chunk_counter = 0
+
+        def flush_chunk(chunk_hop_nodes, chunk_hop_edges, hop, tmp_dir, chunk_counter):
+            node_file = edge_file = None
+            if chunk_hop_nodes:
+                node_file = os.path.join(tmp_dir, f"hop{hop}_nodes_chunk{chunk_counter}.parquet")
+                pl.DataFrame({
+                    "node_id": [n[0] for n in chunk_hop_nodes],
+                    "subgraph_id": [n[1] for n in chunk_hop_nodes],
+                    "hop": [n[2] for n in chunk_hop_nodes],
+                }).write_parquet(node_file)
+            if chunk_hop_edges:
+                edge_file = os.path.join(tmp_dir, f"hop{hop}_edges_chunk{chunk_counter}.parquet")
+                pl.DataFrame({
+                    "source": [e[0] for e in chunk_hop_edges],
+                    "target": [e[1] for e in chunk_hop_edges],
+                    "txId": [e[2] for e in chunk_hop_edges],
+                    "subgraph_id": [e[3] for e in chunk_hop_edges],
+                }).write_parquet(edge_file)
+            return node_file, edge_file
+
+        reader = pl.read_csv_batched(
+            bg_path,
+            batch_size=chunk_size,
+        )
+
+        while True:
+            batches = reader.next_batches(1)
+            if not batches:
+                break
+            batch = batches[0].select([source_col, target_col, txid_col])
 
             for row in batch.iter_rows():
-                src, dst, txId = row[0], row[1], row[2]
+                src, dst, txid = row[0], row[1], row[2]
 
                 src_sgs = node_to_subgraph.get(src)
                 dst_sgs = node_to_subgraph.get(dst)
 
-                if src_sgs and dst not in current_node_set:
+                if src_sgs and dst not in current_node_frozen:
                     for sg_id in src_sgs:
-                        hop_edges.append((src, dst, txId, sg_id))
-                        hop_nodes.append((dst, sg_id, hop))
+                        chunk_hop_edges.append((src, dst, txid, sg_id))
+                        chunk_hop_nodes.append((dst, sg_id, hop))
                     new_nodes_this_hop.add(dst)
                     pending_updates[dst].update(src_sgs)
 
-                elif dst_sgs and src not in current_node_set:
+                elif dst_sgs and src not in current_node_frozen:
                     for sg_id in dst_sgs:
-                        hop_edges.append((src, dst, txId, sg_id))
-                        hop_nodes.append((src, sg_id, hop))
+                        chunk_hop_edges.append((src, dst, txid, sg_id))
+                        chunk_hop_nodes.append((src, sg_id, hop))
                     new_nodes_this_hop.add(src)
                     pending_updates[src].update(dst_sgs)
 
                 elif src_sgs and dst_sgs:
-                    shared_sgs = src_sgs & dst_sgs
-                    for sg_id in shared_sgs:
-                        hop_edges.append((src, dst, txId, sg_id))
+                    shared = src_sgs & dst_sgs
+                    for sg_id in shared:
+                        chunk_hop_edges.append((src, dst, txid, sg_id))
+
+            node_f, edge_f = flush_chunk(chunk_hop_nodes, chunk_hop_edges, hop, tmp_dir, chunk_counter)
+            if node_f:
+                hop_tmp_nodes.append(node_f)
+            if edge_f:
+                hop_tmp_edges.append(edge_f)
+            chunk_hop_nodes = []
+            chunk_hop_edges = []
+            chunk_counter += 1
+
+            if chunk_counter % 10 == 0:
+                print(f"    chunks processed: {chunk_counter} | new nodes so far: {len(new_nodes_this_hop):,}",
+                      flush=True)
 
         for nid, sgs in pending_updates.items():
             node_to_subgraph[nid].update(sgs)
 
-        all_expansion_nodes.extend(hop_nodes)
-        all_expansion_edges.extend(hop_edges)
         current_node_set.update(new_nodes_this_hop)
 
-        print(f"    New nodes this hop: {len(new_nodes_this_hop):,}")
-        print(f"    New edges this hop: {len(hop_edges):,}")
+        print(f"  New nodes this hop: {len(new_nodes_this_hop):,}")
+        print(f"  Temp node files: {len(hop_tmp_nodes)} | edge files: {len(hop_tmp_edges)}")
 
-    return all_expansion_nodes, all_expansion_edges, current_node_set
+        all_expansion_node_files.extend(hop_tmp_nodes)
+        all_expansion_edge_files.extend(hop_tmp_edges)
+
+    print("\n  Merging temp files...")
+
+    if all_expansion_node_files:
+        expansion_nodes_df = pl.concat(
+            [pl.read_parquet(f) for f in all_expansion_node_files]
+        ).unique(subset=["node_id", "subgraph_id"])
+    else:
+        expansion_nodes_df = pl.DataFrame({
+            "node_id": [], "subgraph_id": [], "hop": []
+        })
+
+    if all_expansion_edge_files:
+        expansion_edges_df = pl.concat(
+            [pl.read_parquet(f) for f in all_expansion_edge_files]
+        ).unique()
+    else:
+        expansion_edges_df = pl.DataFrame({
+            "source": [], "target": [], "txId": [], "subgraph_id": []
+        })
+
+    import shutil
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    print("  Temp files cleaned up")
+
+    expansion_nodes = list(expansion_nodes_df.iter_rows())
+    expansion_edges = list(expansion_edges_df.iter_rows())
+
+    return expansion_nodes, expansion_edges, current_node_set
 
 def main():
     config = load_config()
@@ -173,7 +243,7 @@ def main():
         node_id_set = set(nodes_df["node_id"].to_list())
 
         expansion_nodes, expansion_edges, expanded_node_set = k_hop_expand(
-            raw_dir, col_config, node_to_subgraphs, node_id_set, k_hop
+            raw_dir, col_config, node_to_subgraphs, node_id_set, k_hop, processed_dir
         )
 
         if expansion_nodes:
