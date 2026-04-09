@@ -10,6 +10,9 @@ from sklearn.metrics import (
 )
 from torch.utils.data import WeightedRandomSampler
 
+def resolve_paths_train(config):
+    return config["data"]["processed_data"], config["data"]["checkpoints"]
+
 
 def compute_class_weights(dataset, num_classes, device):
     labels = dataset.get_labels()
@@ -25,6 +28,20 @@ def compute_class_weights(dataset, num_classes, device):
     return weights_tensor
 
 def print_comprehensive_metrics(y_true, y_pred, y_probs, target_names=None):
+    # Handle empty or mismatched arrays
+    if len(y_true) == 0 or len(y_pred) == 0 or len(y_probs) == 0:
+        print("\nWarning: Empty evaluation set, skipping comprehensive metrics")
+        return {
+            "sensitivity": 0.0,
+            "specificity": 0.0,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0,
+            "roc_auc": 0.0,
+            "pr_auc": 0.0
+        }
+    
     cm = confusion_matrix(y_true, y_pred)
     print("\nConfusion Matrix:")
     print(f"                 Predicted")
@@ -43,6 +60,8 @@ def print_comprehensive_metrics(y_true, y_pred, y_probs, target_names=None):
     for i, name in enumerate(target_names):
         print(f"  {name:12s}: Precision={precision[i]:.4f}, Recall={recall_arr[i]:.4f}, F1={f1[i]:.4f}")
 
+    roc_auc = 0.0
+    pr_auc = 0.0
     try:
         roc_auc = roc_auc_score(y_true, y_probs)
         pr_auc = average_precision_score(y_true, y_probs)
@@ -59,6 +78,17 @@ def print_comprehensive_metrics(y_true, y_pred, y_probs, target_names=None):
     print(f"  Specificity (TNR): {specificity:.4f}")
     print(f"  Sensitivity (TPR): {sensitivity:.4f}")
     print(f"  Accuracy:          {accuracy_score(y_true, y_pred):.4f}")
+    
+    return {
+        "sensitivity": float(sensitivity),
+        "specificity": float(specificity),
+        "tp": int(tp),
+        "fp": int(fp),
+        "fn": int(fn),
+        "tn": int(tn),
+        "roc_auc": float(roc_auc),
+        "pr_auc": float(pr_auc)
+    }
 
 def cost_aware_threshold_search(all_probs, all_labels, fn_cost=10, fp_cost=1.0):
     thresholds = np.linspace(0.01, 0.99, 99)
@@ -103,6 +133,10 @@ def evaluate_with_threshold_search(model, loader, criterion, device, num_classes
     all_probs = np.array(all_probs)
     all_labels = np.array(all_labels)
 
+    # Handle empty evaluation set
+    if len(all_probs) == 0:
+        return np.nan, np.nan, np.nan, np.nan, np.array([]), np.array([]), 0.5, np.array([])
+
     if fn_cost is not None and fp_cost is not None:
         best_threshold, total_cost, best_f1 = cost_aware_threshold_search(
             all_probs, all_labels, fn_cost, fp_cost
@@ -123,9 +157,15 @@ def evaluate_with_threshold_search(model, loader, criterion, device, num_classes
     preds = (all_probs >= best_threshold).astype(int)
 
     avg_loss = total_loss / max(n_batches, 1)
-    acc = accuracy_score(all_labels, preds)
-    f1_macro = f1_score(all_labels, preds, average="macro", zero_division=0)
-    f1_weighted = f1_score(all_labels, preds, average="weighted", zero_division=0)
+    # Prevent NaN from zero_division in metrics
+    if len(all_labels) == 0:
+        acc = np.nan
+        f1_macro = np.nan
+        f1_weighted = np.nan
+    else:
+        acc = accuracy_score(all_labels, preds)
+        f1_macro = f1_score(all_labels, preds, average="macro", zero_division=0)
+        f1_weighted = f1_score(all_labels, preds, average="weighted", zero_division=0)
 
     return avg_loss, acc, f1_macro, f1_weighted, preds, all_labels, best_threshold, all_probs
 
@@ -151,6 +191,10 @@ def evaluate_with_fixed_threshold(model, loader, criterion, device, threshold,
 
     all_probs = np.array(all_probs)
     all_labels = np.array(all_labels)
+
+    # Handle empty evaluation set
+    if len(all_probs) == 0:
+        return np.nan, np.nan, np.nan, np.nan, np.array([]), np.array([]), np.array([])
 
     preds = (all_probs >= threshold).astype(int)
 

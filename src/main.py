@@ -6,13 +6,12 @@ import time
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
-
+from torch_geometric.loader import DataLoader
 from src.dataset.Elliptic2Dataset import Elliptic2Dataset
 from src.preprocess.preprocess import load_config, resolve_paths
 from src.train.BalancedBatchSampler import BalancedBatchSampler
 from src.train.train import set_all_seeds, train_and_evaluate
-from src.train.utils import make_weighted_sampler, print_comparison_table, print_multi_seed_summary
+from src.train.utils import make_weighted_sampler, print_comparison_table, print_multi_seed_summary, resolve_paths_train
 
 ARCH_NAMES = {
     "gatv2": "GATv2",
@@ -36,7 +35,7 @@ def main():
         print(f"    GPU: {torch.cuda.get_device_name(0)}")
         print(f"    VRAM: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB")
 
-    processed_dir, checkpoint_dir = resolve_paths(config)
+    processed_dir, checkpoint_dir = resolve_paths_train(config)
 
     os.makedirs(checkpoint_dir, exist_ok=True)
     if not os.path.exists(f"{processed_dir}/summary.json"):

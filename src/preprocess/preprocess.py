@@ -10,7 +10,7 @@ def load_config():
         return yaml.safe_load(f)
 
 def resolve_paths(config):
-    return config["data"]["data_raw"], config["data_raw"]["data_processed"]
+    return config["data"]["raw_data"], config["data"]["processed_data"]
 
 def atomic_write_parquet(df, filepath):
     """Atomic parquet write: .tmp -> rename."""

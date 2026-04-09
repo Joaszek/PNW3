@@ -45,6 +45,7 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
     best_ckpt_path = os.path.join(arch_ckpt_dir, "best_model.pt")
     last_ckpt_path = os.path.join(arch_ckpt_dir, "last_checkpoint.pt")
 
+    os.makedirs(arch_ckpt_dir, exist_ok=True)
     print(f"#  ARCHITECTURE: {arch_name} ({conv_type})")
     model = EllipticGNN(
         node_feat_dim=node_feat_dim,
@@ -73,11 +74,11 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
         print(f"Label smoothing: {label_smoothing}")
 
 
-    warmup_epochs = config["training"]["warmup_epochs"]
+    warmup_epochs = int(config["training"]["warmup_epochs"])
     base_lr = config["training"]["learning_rate"]
     lr_schedule = config["training"]["lr_schedule"]
     weight_decay = config["training"]["weight_decay"]
-    epochs = config["training"]["epochs"]
+    epochs = int(config["training"]["epochs"])
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -87,7 +88,7 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
 
     if lr_schedule == "cosine":
         cosine_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=max(epochs - warmup_epochs - 1), eta_min=1e-6
+            optimizer, T_max=max(epochs - warmup_epochs, 1), eta_min=1e-6
         )
         plateau_scheduler = None
         print(f"    LR schedule: cosine annealing (T_max={epochs - warmup_epochs})")
@@ -164,6 +165,13 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
         val_loss, val_acc, val_f1_macro, val_f1_weighted, _, _, _, _ = evaluate_with_threshold_search(
             model, val_loader, criterion, device, num_of_classes, fn_cost, fp_cost
         )
+        
+        # Skip epoch if validation failed (empty val set, etc.)
+        if np.isnan(val_loss) or np.isnan(val_f1_macro):
+            print(f"\n  WARNING: Validation metrics are NaN at epoch {epoch + 1} [{arch_name}].")
+            print("  Skipping scheduler step and history update (possibly empty validation set).")
+            continue
+        
         step_scheduler(epoch, val_f1_macro)
 
         current_lr = optimizer.param_groups[0]["lr"]
@@ -180,6 +188,7 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
         if val_f1_macro > best_val_f1:
             best_val_f1 = val_f1_macro
             patience_counter = 0
+            torch.save(model.state_dict(), best_ckpt_path)
             print(f"  >> New best F1_macro: {val_f1_macro:.4f} — saved best_model.pt")
         else:
             patience_counter += 1
@@ -217,12 +226,21 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
         model, val_loader, criterion, device, num_of_classes, fn_cost, fp_cost
     )
 
-    print(f"    Val threshold: {val_threshold:.4f} | Val F1_macro: {val_f1_final:.4f}")
+    # Handle NaN threshold (e.g., from empty validation set)
+    if np.isnan(val_threshold) or np.isnan(val_f1_final):
+        print(f"\n  WARNING: [{arch_name}] Validation failed (NaN threshold or F1). Using default threshold 0.5")
+        val_threshold = 0.5
+        val_f1_final = 0.0
+    else:
+        print(f"    Val threshold: {val_threshold:.4f} | Val F1_macro: {val_f1_final:.4f}")
 
     try:
-        val_roc_auc = roc_auc_score(val_labels, val_preds)
-        val_pr_auc = average_precision_score(val_labels, val_probs)
-    except ValueError:
+        if len(val_labels) > 0 and len(np.unique(val_labels)) > 1:
+            val_roc_auc = roc_auc_score(val_labels, val_probs)
+            val_pr_auc = average_precision_score(val_labels, val_probs)
+        else:
+            val_roc_auc, val_pr_auc = 0.0, 0.0
+    except (ValueError, TypeError):
         val_roc_auc, val_pr_auc = 0.0, 0.0
 
     val_extra = print_comprehensive_metrics(val_labels, val_preds, val_probs, target_names=["Legitimate", "Illicit"])
@@ -244,9 +262,12 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
     extra = print_comprehensive_metrics(test_labels, test_preds, test_probs, target_names=target_names)
 
     try:
-        roc_auc = roc_auc_score(test_labels, test_probs)
-        pr_auc = average_precision_score(test_labels, test_probs)
-    except ValueError:
+        if len(test_labels) > 0 and len(np.unique(test_labels)) > 1:
+            roc_auc = roc_auc_score(test_labels, test_probs)
+            pr_auc = average_precision_score(test_labels, test_probs)
+        else:
+            roc_auc, pr_auc = 0.0, 0.0
+    except (ValueError, TypeError):
         roc_auc, pr_auc = 0.0, 0.0
 
     return {
