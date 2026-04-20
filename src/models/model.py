@@ -46,11 +46,12 @@ class AttentionPooling(nn.Module):
 class GATv2Block(nn.Module):
     def __init__(self, in_dim, out_dim, heads, edge_dim, dropout):
         super().__init__()
-        assert out_dim % in_dim == 0
+        assert out_dim % heads == 0
 
         self.conv = GATv2Conv(
             in_channels=in_dim,
-            out_channels=out_dim,
+            # With concat=True, PyG returns out_channels * heads.
+            out_channels=out_dim // heads,
             heads=heads,
             edge_dim=edge_dim,
             dropout=dropout,
@@ -91,7 +92,7 @@ class SAGEEdgeBlock(nn.Module):
     def __init__(self, in_dim, out_dim, edge_dim, dropout):
         super().__init__()
         self.conv = SAGEConv(
-            in_dim+out_dim, out_dim
+            in_dim + edge_dim, out_dim
         )
         self.norm = nn.LayerNorm(out_dim)
         self.relu = nn.ReLU()

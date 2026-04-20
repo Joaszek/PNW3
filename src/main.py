@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
+from torch_geometric.loader import DataLoader
 
 from src.dataset.Elliptic2Dataset import Elliptic2Dataset
 from src.preprocess.preprocess import load_config, resolve_paths
@@ -36,7 +36,7 @@ def main():
         print(f"    GPU: {torch.cuda.get_device_name(0)}")
         print(f"    VRAM: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB")
 
-    processed_dir, checkpoint_dir = resolve_paths(config)
+    processed_dir, checkpoint_dir = resolve_paths(config, mode="train")
 
     os.makedirs(checkpoint_dir, exist_ok=True)
     if not os.path.exists(f"{processed_dir}/summary.json"):
@@ -65,9 +65,23 @@ def main():
     test_dataset = Elliptic2Dataset(processed_dir, split="test", val_ratio=val_ratio, test_ratio=test_ratio)
 
     batch_size = config["training"]["batch_size"]
+    num_workers = int(config["training"].get("num_workers", 0))
+    pin_memory = bool(config["training"].get("pin_memory", device.type == "cuda"))
 
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=4, pin_memory=True)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, pin_memory=True)
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
 
     print(f"    Train: {len(train_dataset):,} | Val: {len(val_dataset):,} | Test: {len(test_dataset):,}")
     all_archs = ["gatv2", "sage", "sage_edge", "gin"]
@@ -103,18 +117,18 @@ def main():
             )
             train_loader = DataLoader(
                 train_dataset, batch_sampler=batch_sampler,
-                num_workers=4, pin_memory=True
+                num_workers=num_workers, pin_memory=pin_memory
             )
         elif use_oversampling:
             sampler = make_weighted_sampler(train_dataset)
             train_loader = DataLoader(
                 train_dataset, batch_sampler=sampler,
-                num_workers=4, pin_memory=True
+                num_workers=num_workers, pin_memory=pin_memory
             )
         else:
             train_loader = DataLoader(
                 train_dataset, batch_size=batch_size, shuffle=True,
-                num_workers=4, pin_memory=True
+                num_workers=num_workers, pin_memory=pin_memory
             )
 
         print(f"    Batch size: {batch_size} | Batches/epoch: {len(train_loader)}")

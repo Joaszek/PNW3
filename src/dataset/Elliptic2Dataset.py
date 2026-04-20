@@ -46,7 +46,7 @@ class Elliptic2Dataset(Dataset):
                 cache_valid = False
 
         if cache_valid:
-            data_list = torch.load(cache_path)
+            data_list = torch.load(cache_path, weights_only=False)
         else:
             data_list = self.load_and_build()
             torch.save(data_list, cache_path)

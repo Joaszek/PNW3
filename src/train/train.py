@@ -73,9 +73,9 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
         print(f"Label smoothing: {label_smoothing}")
 
 
-    warmup_epochs = config["training"]["warmup_epochs"]
+    warmup_epochs = config["training"].get("warmup_epochs", config["training"].get("warm_up_epochs", 0))
     base_lr = config["training"]["learning_rate"]
-    lr_schedule = config["training"]["lr_schedule"]
+    lr_schedule = config["training"].get("lr_schedule", config["training"].get("lr_scheduler", "cosine"))
     weight_decay = config["training"]["weight_decay"]
     epochs = config["training"]["epochs"]
 
@@ -87,7 +87,7 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
 
     if lr_schedule == "cosine":
         cosine_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=max(epochs - warmup_epochs - 1), eta_min=1e-6
+            optimizer, T_max=max(epochs - warmup_epochs - 1, 1), eta_min=1e-6
         )
         plateau_scheduler = None
         print(f"    LR schedule: cosine annealing (T_max={epochs - warmup_epochs})")
@@ -180,6 +180,9 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
         if val_f1_macro > best_val_f1:
             best_val_f1 = val_f1_macro
             patience_counter = 0
+            best_state = build_save_state(final_epoch, model, optimizer, active_scheduler, best_val_f1, history)
+            best_state["patience_counter"] = patience_counter
+            atomic_save(best_state, best_ckpt_path)
             print(f"  >> New best F1_macro: {val_f1_macro:.4f} — saved best_model.pt")
         else:
             patience_counter += 1
@@ -204,7 +207,11 @@ def train_and_evaluate(conv_type, config, device, train_dataset, train_loader,
         return None
 
     print(f"\n[{arch_name}] Final TEST evaluation (best model):")
-    model.load_state_dict(torch.load(best_ckpt_path, map_location=device))
+    ckpt = torch.load(best_ckpt_path, map_location=device, weights_only=False)
+    if isinstance(ckpt, dict) and "model_state_dict" in ckpt:
+        model.load_state_dict(ckpt["model_state_dict"])
+    else:
+        model.load_state_dict(ckpt)
 
     use_calibration = config["training"]["calibration"]
     learned_temp = 1.0

@@ -9,8 +9,15 @@ def load_config():
     with open("config.yaml") as f:
         return yaml.safe_load(f)
 
-def resolve_paths(config):
-    return config["data"]["data_raw"], config["data_raw"]["data_processed"]
+def resolve_paths(config, mode="preprocess"):
+    data_cfg = config["data"]
+
+    if mode == "preprocess":
+        return data_cfg["raw_data"], data_cfg["processed_data"]
+    if mode == "train":
+        return data_cfg["processed_data"], data_cfg["checkpoints"]
+
+    raise ValueError(f"Unknown resolve_paths mode: {mode}")
 
 def atomic_write_parquet(df, filepath):
     """Atomic parquet write: .tmp -> rename."""
@@ -188,7 +195,7 @@ def k_hop_expand(raw_dir, col_config, node_to_subgraphs, node_id_set, k_hop, pro
 
 def main():
     config = load_config()
-    raw_dir, processed_dir = resolve_paths(config)
+    raw_dir, processed_dir = resolve_paths(config, mode="preprocess")
     col_config = config["data"]["columns"]
     k_hop = config["data"]["k_hop"]
 
@@ -202,8 +209,8 @@ def main():
     edge_src_col = col_config["edges"]["source"]
     edge_dst_col = col_config["edges"]["target"]
     edge_txId_col = col_config["edges"]["txId"]
-    comp_id_col = col_config["components"]["subgraph_id"]
-    comp_label_col = col_config["components"]["label"]
+    comp_id_col = col_config["connected_components"]["subgraph_id"]
+    comp_label_col = col_config["connected_components"]["label"]
 
     sample_ratio = config["data"].get("sample_ratio", 1.0)
 
@@ -377,9 +384,15 @@ def main():
         print("  Writing components.parquet...")
         components_to_save = components_df.rename({comp_id_col: "subgraph_id", comp_label_col: "label"})
 
-        # Map string labels to int: "licit" -> 0, "suspicious" -> 1, "illicit" -> 2
+        # Map string labels to int according to target class setup.
+        num_classes = config.get("model", {}).get("num_of_classes", 2)
+        if num_classes == 2:
+            label_map = {"licit": 0, "suspicious": 1, "illicit": 1}
+        else:
+            label_map = {"licit": 0, "suspicious": 1, "illicit": 2}
+
         components_to_save = components_to_save.with_columns(
-            pl.col("label").replace({"licit": 0, "suspicious": 1, "illicit": 2})
+            pl.col("label").replace(label_map)
         )
         atomic_write_parquet(components_to_save, components_parquet_path)
 

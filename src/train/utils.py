@@ -60,6 +60,15 @@ def print_comprehensive_metrics(y_true, y_pred, y_probs, target_names=None):
     print(f"  Sensitivity (TPR): {sensitivity:.4f}")
     print(f"  Accuracy:          {accuracy_score(y_true, y_pred):.4f}")
 
+    return {
+        "specificity": float(specificity),
+        "sensitivity": float(sensitivity),
+        "tn": int(tn),
+        "fp": int(fp),
+        "fn": int(fn),
+        "tp": int(tp),
+    }
+
 def cost_aware_threshold_search(all_probs, all_labels, fn_cost=10, fp_cost=1.0):
     thresholds = np.linspace(0.01, 0.99, 99)
     best_threshold = 0.5
