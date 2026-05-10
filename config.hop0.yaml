@@ -1,0 +1,72 @@
+spot_mode: false
+persistent_data_storage: "/persistent"
+
+# Use the preprocessed hop0 dataset here.
+data:
+  raw_data: "data/raw"
+  processed_data: "src/data/processed_k_hop_0"
+  checkpoints: "data/checkpoints"
+  results: "results"
+  sample_ratio: 1
+  k_hop: 0
+
+  columns:
+    nodes:
+      node_id: "clId"
+      subgraph_id: "ccId"
+    background_nodes:
+      node_id: "clId"
+    edges:
+      source: "clId1"
+      target: "clId2"
+      txId: "txId"
+    background_edges:
+      source: "clId1"
+      target: "clId2"
+      txId: "txId"
+    connected_components:
+      subgraph_id: "ccId"
+      label: "ccLabel"
+
+model:
+  hidden_dim: 128
+  heads: 4
+  num_layers: 3
+  edge_proj_dim: 32
+  dropout: 0.4
+  num_of_classes: 2
+  expansion_node_weight: 0.5
+
+training:
+  epochs: 30
+  batch_size: 64
+  num_workers: 2
+  pin_memory: true
+  warm_up_epochs: 3
+  weight_decay: 0.0001
+
+  learning_rate: 0.001
+  lr_scheduler: "cosine"
+  lr_patience: 5
+  lr_factor: 0.5
+
+  early_stop_patience: 5
+  cost_matrix:
+    fn_cost: 25
+    fp_cost: 1
+
+  label_smoothing: 0.05
+  calibration: true
+
+  class_weighting: false
+  oversampling: false
+  balanced_sampling: true
+
+  seeds: [42, 123, 456]
+
+  val_ratio: 0.15
+  test_ratio: 0.10
+  checkpoint_dir: "checkpoints"
+  save_every: 1
+
+device: "cuda"
